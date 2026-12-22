@@ -5,8 +5,12 @@
   const WS_URL = "ws://127.0.0.1:8000/recognize/webcam";
 
   let imageFile = null;
-  let enrollFile = null;
   let videoFile = null;
+  let uploadEnrollFiles = [];
+  let enrollmentMethod = "upload";
+  let enrollmentCameraStream = null;
+  let enrollmentAngleIndex = 0;
+  let enrollmentAngleFiles = [null, null, null, null, null];
   let cameraStream = null;
   let socket = null;
   let cameraTimer = null;
@@ -46,11 +50,22 @@
     $("#sidebarStatusText").text(online ? "Connected" : "Offline");
   }
 
+  function setRecognitionThreshold(data) {
+    const threshold = data && data.model_loaded && data.recognition_threshold;
+    if (typeof threshold === "number" && Number.isFinite(threshold)) {
+      $("#recognitionThresholdValue").text(String(threshold));
+    } else {
+      $("#recognitionThresholdValue").text("Unavailable");
+    }
+  }
+
   async function checkBackend() {
     try {
       const data = await apiRequest("/health");
+      setRecognitionThreshold(data);
       setBackendStatus(Boolean(data.status === "ok" && data.model_loaded));
     } catch (_) {
+      $("#recognitionThresholdValue").text("Error loading threshold");
       setBackendStatus(false);
     }
   }
@@ -67,6 +82,7 @@
     $("#pageTitle").text(title || "Dashboard");
     $(".sidebar").removeClass("open");
     if (section !== "webcam" && cameraStream) stopCamera();
+    if (section !== "enroll" && enrollmentCameraStream) stopEnrollmentCamera();
     if (section === "gallery") loadGallery();
   }
 
@@ -355,30 +371,241 @@
     }
   });
 
-  $("#enrollInput").on("change", function () {
-    enrollFile = this.files[0] || null;
-    if (!enrollFile) return;
-    $("#enrollPreview").attr("src", URL.createObjectURL(enrollFile));
-    $("#enrollPreviewWrap").removeClass("d-none");
-    $("#enrollButton").prop("disabled", false);
+  $(".enrollment-tab").on("click", function () {
+    enrollmentMethod = $(this).attr("data-enroll-method");
+    $(".enrollment-tab").removeClass("active");
+    $(this).addClass("active");
+    $(".enrollment-method").removeClass("active");
+    $(enrollmentMethod === "upload" ? "#enrollUploadMethod" : "#enrollCameraMethod").addClass("active");
+    if (enrollmentMethod !== "camera" && enrollmentCameraStream) stopEnrollmentCamera();
+    updateEnrollButton();
   });
-  $("#enrollName").on("input", () => $("#enrollButton").prop("disabled", !($("#enrollName").val().trim() && enrollFile)));
+
+  function updateEnrollButton() {
+    const nameReady = Boolean($("#enrollName").val().trim());
+    const uploadReady = enrollmentMethod === "upload" && uploadEnrollFiles.length > 0;
+    const cameraReady = enrollmentMethod === "camera" && enrollmentAngleFiles.every(Boolean);
+    $("#enrollButton").prop("disabled", !(nameReady && (uploadReady || cameraReady)));
+  }
+
+  function renderUploadEnrollFiles() {
+    $("#enrollPreviewGrid").html(uploadEnrollFiles.map((file, index) => `
+      <div class="enroll-preview-card">
+        <img src="${URL.createObjectURL(file)}" alt="${escapeHtml(file.name)}">
+        <button type="button" class="remove-preview remove-upload-preview" data-index="${index}" title="Remove image">
+          <i class="bi bi-x"></i>
+        </button>
+      </div>`).join(""));
+    updateEnrollButton();
+  }
+
+  $("#enrollInput").on("change", function () {
+    const selected = Array.from(this.files || []);
+    uploadEnrollFiles = uploadEnrollFiles.concat(selected);
+    this.value = "";
+    renderUploadEnrollFiles();
+  });
+
+  $(document).on("click", ".remove-upload-preview", function () {
+    const index = Number($(this).attr("data-index"));
+    uploadEnrollFiles.splice(index, 1);
+    renderUploadEnrollFiles();
+  });
+
+  $("#enrollName").on("input", updateEnrollButton);
+
+  const enrollmentAngles = [
+    { title: "Front-facing", guide: "Look directly at the camera with a neutral expression." },
+    { title: "Slightly turned left", guide: "Turn your face slightly to your left without moving the camera." },
+    { title: "Slightly turned right", guide: "Turn your face slightly to your right without moving the camera." },
+    { title: "Looking slightly upward", guide: "Lift your face slightly upward while keeping your eyes visible." },
+    { title: "Looking slightly downward", guide: "Lower your face slightly downward while keeping your eyes visible." }
+  ];
+
+  function updateAngleInstruction() {
+    let index = enrollmentAngleIndex;
+    if (enrollmentAngleFiles.every(Boolean)) index = 4;
+    const angle = enrollmentAngles[index];
+    $("#angleNumber").text(`Angle ${index + 1} of 5`);
+    $("#angleTitle").text(angle.title);
+    $("#angleGuide").text(angle.guide);
+
+    const captured = enrollmentAngleFiles.filter(Boolean).length;
+    $("#angleProgressText").text(`${captured}/5 angles captured`);
+    $("#angleProgressPercent").text(`${captured * 20}%`);
+    $("#angleProgressFill").css("width", `${captured * 20}%`);
+
+    $("#angleCaptureGrid").html(enrollmentAngles.map((item, position) => {
+      const file = enrollmentAngleFiles[position];
+      if (!file) {
+        return `<div class="angle-capture-card empty"><span>${escapeHtml(item.title)}</span></div>`;
+      }
+      return `
+        <div class="angle-capture-card">
+          <img src="${URL.createObjectURL(file)}" alt="${escapeHtml(item.title)}">
+          <button type="button" class="retake-angle" data-angle="${position}" title="Retake ${escapeHtml(item.title)}">
+            <i class="bi bi-arrow-clockwise"></i>
+          </button>
+        </div>`;
+    }).join(""));
+    updateEnrollButton();
+  }
+
+  async function startEnrollmentCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showAlert("Camera access is not supported in this browser.", "danger");
+      return;
+    }
+    try {
+      enrollmentCameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      const video = document.getElementById("enrollmentVideo");
+      video.srcObject = enrollmentCameraStream;
+      await video.play();
+      $("#enrollmentCameraPlaceholder").hide();
+      $("#startEnrollmentCamera").prop("disabled", true);
+      $("#stopEnrollmentCamera").prop("disabled", false);
+      $("#captureEnrollmentAngle").prop("disabled", false);
+      updateAngleInstruction();
+    } catch (error) {
+      showAlert(error.name === "NotAllowedError" ? "Camera permission was denied." : "Could not start the camera.", "danger");
+    }
+  }
+
+  function stopEnrollmentCamera() {
+    if (enrollmentCameraStream) {
+      enrollmentCameraStream.getTracks().forEach((track) => track.stop());
+      enrollmentCameraStream = null;
+    }
+    const video = document.getElementById("enrollmentVideo");
+    if (video) video.srcObject = null;
+    $("#enrollmentCameraPlaceholder").show();
+    $("#startEnrollmentCamera").prop("disabled", false);
+    $("#stopEnrollmentCamera").prop("disabled", true);
+    $("#captureEnrollmentAngle").prop("disabled", true);
+  }
+
+  $("#startEnrollmentCamera").on("click", startEnrollmentCamera);
+  $("#stopEnrollmentCamera").on("click", stopEnrollmentCamera);
+  window.addEventListener("beforeunload", stopEnrollmentCamera);
+
+  $(document).on("click", ".retake-angle", function () {
+    enrollmentAngleIndex = Number($(this).attr("data-angle"));
+    enrollmentAngleFiles[enrollmentAngleIndex] = null;
+    updateAngleInstruction();
+  });
+
+  $("#captureEnrollmentAngle").on("click", async function () {
+    const video = document.getElementById("enrollmentVideo");
+    const canvas = document.getElementById("enrollmentCaptureCanvas");
+    if (!enrollmentCameraStream || video.readyState < 2) {
+      showAlert("Wait until the camera preview is ready.", "warning");
+      return;
+    }
+
+    canvas.width = 640;
+    canvas.height = Math.round(canvas.width * video.videoHeight / video.videoWidth);
+    const context = canvas.getContext("2d");
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    setButtonLoading($(this), true, "Checking face...");
+    canvas.toBlob(async (blob) => {
+      if (!blob) {
+        setButtonLoading($(this), false, "Capture Face");
+        showAlert("The captured frame could not be created.", "danger");
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", blob, "angle.jpg");
+      formData.append("frame_skip", "0");
+      try {
+        const result = await apiRequest("/recognize/frame", { method: "POST", body: formData });
+        if (!result.detected_face_count || result.detected_face_count !== 1) {
+          showAlert(`Expected one clear face, detected ${result.detected_face_count || 0}.`, "danger");
+          return;
+        }
+
+        const angle = enrollmentAngles[enrollmentAngleIndex];
+        const file = new File([blob], `${angle.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.jpg`, { type: "image/jpeg" });
+        enrollmentAngleFiles[enrollmentAngleIndex] = file;
+        enrollmentAngleIndex = enrollmentAngleFiles.findIndex((item) => item === null);
+        if (enrollmentAngleIndex === -1) enrollmentAngleIndex = 4;
+        updateAngleInstruction();
+        toast(`${angle.title} captured.`, "success");
+      } catch (error) {
+        showAlert(error.message, "danger");
+      } finally {
+        setButtonLoading($(this), false, "Capture Face");
+      }
+    }, "image/jpeg", 0.85);
+  });
 
   $("#enrollButton").on("click", async function () {
     const name = $("#enrollName").val().trim();
-    if (!name || !enrollFile) return;
-    const formData = new FormData();
-    formData.append("name", name);
-    formData.append("file", enrollFile);
+    if (!name) return;
+
+    let files = [];
+    if (enrollmentMethod === "upload") {
+      files = uploadEnrollFiles.slice();
+      if (!files.length) return;
+    } else {
+      if (!enrollmentAngleFiles.every(Boolean)) {
+        showAlert("Capture all 5 angles before submitting.", "warning");
+        return;
+      }
+      files = enrollmentAngleFiles.slice();
+    }
+
     setButtonLoading($(this), true, "Enrolling...");
     try {
-      const data = await apiRequest("/enroll", { method: "POST", body: formData });
-      toast(`Enrolled ${data.identity} successfully.`, "success");
-      showAlert(`${data.identity} was enrolled with ${data.embedding_count} embedding.`, "success");
+      for (let index = 0; index < files.length; index += 1) {
+        const validateForm = new FormData();
+        validateForm.append("file", files[index]);
+        validateForm.append("frame_skip", "0");
+        const validation = await apiRequest("/recognize/frame", {
+          method: "POST",
+          body: validateForm
+        });
+        if (!validation.detected_face_count || validation.detected_face_count !== 1) {
+          throw new Error(
+            `Image ${index + 1} must contain exactly one clear face. ` +
+            `Detected ${validation.detected_face_count || 0}.`
+          );
+        }
+      }
+
+      const gallery = await apiRequest("/gallery");
+      if (gallery.identities.some((item) => item.identity.toLowerCase() === name.toLowerCase())) {
+        throw new Error(`Identity '${name}' already exists.`);
+      }
+
+      const firstForm = new FormData();
+      firstForm.append("name", name);
+      firstForm.append("file", files[0]);
+      const firstResult = await apiRequest("/enroll", { method: "POST", body: firstForm });
+
+      for (let index = 1; index < files.length; index += 1) {
+        const addForm = new FormData();
+        addForm.append("file", files[index]);
+        await apiRequest("/gallery/" + encodeURIComponent(name) + "/images", {
+          method: "POST",
+          body: addForm
+        });
+      }
+
+      toast(`Enrolled ${firstResult.identity} with ${files.length} images.`, "success");
+      showAlert(`${firstResult.identity} was enrolled with ${files.length} embeddings.`, "success");
       $("#enrollName").val("");
+      uploadEnrollFiles = [];
+      enrollmentAngleFiles = [null, null, null, null, null];
+      enrollmentAngleIndex = 0;
+      $("#enrollPreviewGrid").empty();
       $("#enrollInput").val("");
-      $("#enrollPreviewWrap").addClass("d-none");
-      enrollFile = null;
+      updateAngleInstruction();
+      stopEnrollmentCamera();
       loadGallery();
     } catch (error) {
       showAlert(error.message, "danger");

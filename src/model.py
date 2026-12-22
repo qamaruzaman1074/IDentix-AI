@@ -1,6 +1,8 @@
-import torch 
+import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from src.loss import TRIPLET_MARGIN, triplet_loss
 
 
 class EmbeddingNetwork(nn.Module):
@@ -24,13 +26,3 @@ class EmbeddingNetwork(nn.Module):
         features = self.features(images).flatten(start_dim=1)
         embeddings = self.embedding(features)
         return F.normalize(embeddings, p=2, dim=1)
-
-
-TRIPLET_MARGIN = 0.2
-
-
-def triplet_loss(anchor, positive, negative, margin=TRIPLET_MARGIN):
-    positive_distance = torch.linalg.vector_norm(anchor - positive, dim=1)
-    negative_distance = torch.linalg.vector_norm(anchor - negative, dim=1)
-    losses = F.relu(positive_distance - negative_distance + margin)
-    return losses.mean()

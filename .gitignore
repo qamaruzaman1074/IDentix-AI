@@ -5,9 +5,11 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-dataset/
-data/
 uploads/
-models/*.pt
-models/*.pth
-models/*.onnx
+results/videos/
+
+# Exclude dataset images
+data/lfw/lfw-deepfunneled/
+
+# Exclude personal biometric gallery
+gallery/

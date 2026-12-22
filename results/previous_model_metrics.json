@@ -1,0 +1,26 @@
+{
+  "test_split": "matchpairsDevTest.csv and mismatchpairsDevTest.csv",
+  "test_pairs": 1000,
+  "test_identities": 963,
+  "threshold_from_config": 0.20376113057136536,
+  "decision_rule": "recognized match if distance <= threshold; otherwise Unknown",
+  "accuracy": 0.588,
+  "precision": 0.6057692307692307,
+  "recall": 0.504,
+  "f1_score": 0.5502183406113537,
+  "roc_auc": 0.608896,
+  "confusion_matrix_labels": [
+    "Unknown/impostor",
+    "Recognized/genuine"
+  ],
+  "confusion_matrix": [
+    [
+      336,
+      164
+    ],
+    [
+      248,
+      252
+    ]
+  ]
+}

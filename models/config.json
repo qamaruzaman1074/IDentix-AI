@@ -1,0 +1,68 @@
+{
+  "architecture": "EmbeddingNetwork",
+  "embedding_dim": 128,
+  "triplet_margin": 0.2,
+  "input_size": [
+    64,
+    64
+  ],
+  "color_mode": "RGB",
+  "pixel_range": [
+    0.0,
+    1.0
+  ],
+  "embedding_normalization": "L2",
+  "distance_metric": "euclidean",
+  "recognition_threshold": 0.5763278007507324,
+  "same_person_if_distance_at_most": 0.5763278007507324,
+  "threshold_selection": "maximum validation balanced accuracy",
+  "validation_pair_balanced_accuracy": 0.635593220338983,
+  "best_validation_roc_auc": 0.6587187589773054,
+  "best_epoch": 10,
+  "training_split": "peopleTrain.csv, identity-wise holdout of peopleDevTrain.csv",
+  "validation_split": "peopleValidation.csv, identity-wise holdout of peopleDevTrain.csv",
+  "test_split": "peopleDevTest.csv and official DevTest verification pairs",
+  "validation_fraction": 0.1,
+  "split_random_state": 42,
+  "epochs": 10,
+  "batch_size": 32,
+  "mining_strategy": "semi-hard",
+  "optimizer": "Adam",
+  "learning_rate": 0.001,
+  "training_losses": [
+    0.19851839870214463,
+    0.197938412129879,
+    0.19904809102416038,
+    0.19739858418581968,
+    0.1990347087178187,
+    0.19636924225624983,
+    0.1983918052930414,
+    0.19264575316589133,
+    0.19118541257048674,
+    0.1883809542380587
+  ],
+  "training_triplet_accuracies": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "validation_roc_aucs": [
+    0.5511347313990232,
+    0.5079000287273773,
+    0.5662166044240161,
+    0.5700948003447285,
+    0.564349324906636,
+    0.5740448147084172,
+    0.592430336110313,
+    0.5927894283251939,
+    0.5807239299051996,
+    0.6587187589773054
+  ]
+}

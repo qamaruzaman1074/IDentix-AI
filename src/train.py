@@ -1,316 +1,302 @@
-"""Train the LFW embedding network and save validation artifacts."""
+"""Train and validate the LFW face-embedding model."""
 
+import argparse
+import copy
 import json
 import random
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-import pandas as pd
-import torch
-from PIL import Image
-from torch.utils.data import DataLoader, Dataset
-from torchvision.transforms import Compose, Resize, ToTensor
+import matplotlib
 
-from model import EmbeddingNetwork, TRIPLET_MARGIN, triplet_loss
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import torch
+from sklearn.metrics import roc_auc_score
+from torch.utils.data import DataLoader
+
+from src.dataset import (
+    IdentityBatchSampler,
+    LFWImageDataset,
+    VerificationPairDataset,
+    create_identity_verification_pairs,
+    image_transform,
+)
+from src.loss import TRIPLET_MARGIN, triplet_loss
+from src.mining import MINING_STRATEGIES, mine_triplets
+from src.model import EmbeddingNetwork
+from src.preprocessing import (
+    IMAGE_DIR,
+    SPLITS_DIR,
+    prepare_identity_splits,
+)
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
-DATASET_DIR = PROJECT_DIR / "dataset"
-IMAGE_DIR = DATASET_DIR / "lfw-deepfunneled" / "lfw-deepfunneled"
 MODELS_DIR = PROJECT_DIR / "models"
-RESULTS_DIR = PROJECT_DIR / "results"
+PLOTS_DIR = PROJECT_DIR / "results" / "plots"
 
 EMBEDDING_DIM = 128
 IMAGE_SIZE = 64
-BATCH_SIZE = 32
-EPOCHS = 5
+DEFAULT_EPOCHS = 10
+DEFAULT_BATCH_IDENTITIES = 16
+DEFAULT_IMAGES_PER_IDENTITY = 2
+DEFAULT_STEPS_PER_EPOCH = 100
 LEARNING_RATE = 0.001
 VALIDATION_FRACTION = 0.1
 SPLIT_SEED = 42
 
 
-def image_path(person, number):
-    return IMAGE_DIR / person / f"{person}_{int(number):04d}.jpg"
+def select_threshold(distances, labels):
+    """Choose the validation threshold that maximizes balanced accuracy."""
+    if len(distances) != len(labels) or not distances:
+        raise ValueError("Threshold selection requires equally sized non-empty inputs.")
+    positives = sum(bool(label) for label in labels)
+    negatives = len(labels) - positives
+    if not positives or not negatives:
+        raise ValueError("Threshold selection requires both match and mismatch pairs.")
 
-
-def create_validation_pairs(people):
-    eligible_people = [
-        (person, int(count))
-        for person, count in zip(people["name"], people["images"])
-        if int(count) >= 2
-    ]
-    if len(eligible_people) < 2:
-        raise ValueError("Validation needs at least two triplet-eligible identities.")
-
-    pairs = []
-    for index, (person, _) in enumerate(eligible_people):
-        next_person = eligible_people[(index + 1) % len(eligible_people)][0]
-        pairs.append((image_path(person, 1), image_path(person, 2), 1))
-        pairs.append((image_path(person, 1), image_path(next_person, 1), 0))
-    return pairs
-
-
-class SplitTripletDataset(Dataset):
-    """Make random triplets using identities from one split only."""
-
-    def __init__(self, people, transform, fixed_triplets=False):
-        self.images_by_person = {}
-        self.transform = transform
-        self.fixed_triplets = fixed_triplets
-
-        for person, count in zip(people["name"], people["images"]):
-            count = int(count)
-            if count >= 2:
-                self.images_by_person[person] = [
-                    image_path(person, number)
-                    for number in range(1, count + 1)
-                ]
-
-        self.people = list(self.images_by_person)
-        if len(self.people) < 2:
-            raise ValueError("A triplet dataset needs at least two identities.")
-
-        self.anchors = [
-            (person, path)
-            for person, paths in self.images_by_person.items()
-            for path in paths
-        ]
-
-    def __len__(self):
-        return len(self.anchors)
-
-    def load_image(self, path):
-        with Image.open(path) as image:
-            return self.transform(image.convert("RGB"))
-
-    def __getitem__(self, index):
-        anchor_person, anchor_path = self.anchors[index]
-        rng = random.Random(index) if self.fixed_triplets else random
-
-        positive_path = rng.choice([
-            path
-            for path in self.images_by_person[anchor_person]
-            if path != anchor_path
-        ])
-        negative_person = rng.choice([
-            person for person in self.people if person != anchor_person
-        ])
-        negative_path = rng.choice(self.images_by_person[negative_person])
-
-        return (
-            self.load_image(anchor_path),
-            self.load_image(positive_path),
-            self.load_image(negative_path),
-        )
-
-
-class VerificationPairDataset(Dataset):
-    """Load same-person and different-person verification pairs."""
-
-    def __init__(self, pairs, transform):
-        self.pairs = pairs
-        self.transform = transform
-
-    def __len__(self):
-        return len(self.pairs)
-
-    def load_image(self, path):
-        with Image.open(path) as image:
-            return self.transform(image.convert("RGB"))
-
-    def __getitem__(self, index):
-        first_path, second_path, same_person = self.pairs[index]
-        return (
-            self.load_image(first_path),
-            self.load_image(second_path),
-            same_person,
-        )
-
-
-def run_triplet_epoch(model, loader, device, optimizer=None):
-    training = optimizer is not None
-    model.train(training)
-    total_loss = 0.0
-    correct_triplets = 0
-    total_triplets = 0
-
-    for anchors, positives, negatives in loader:
-        anchors = anchors.to(device)
-        positives = positives.to(device)
-        negatives = negatives.to(device)
-
-        if training:
-            optimizer.zero_grad()
-
-        with torch.set_grad_enabled(training):
-            anchor_embeddings = model(anchors)
-            positive_embeddings = model(positives)
-            negative_embeddings = model(negatives)
-            loss = triplet_loss(
-                anchor_embeddings,
-                positive_embeddings,
-                negative_embeddings,
-                TRIPLET_MARGIN,
+    candidates = sorted({0.0, *(float(value) for value in distances)})
+    best_threshold = candidates[0]
+    best_balanced_accuracy = -1.0
+    for threshold in candidates:
+        predicted = [distance <= threshold for distance in distances]
+        true_positive_rate = sum(
+            prediction and bool(label)
+            for prediction, label in zip(predicted, labels)
+        ) / positives
+        true_negative_rate = sum(
+            not prediction and not bool(label)
+            for prediction, label in zip(predicted, labels)
+        ) / negatives
+        balanced_accuracy = (true_positive_rate + true_negative_rate) / 2
+        if (
+            balanced_accuracy > best_balanced_accuracy
+            or (
+                balanced_accuracy == best_balanced_accuracy
+                and threshold < best_threshold
             )
+        ):
+            best_threshold = threshold
+            best_balanced_accuracy = balanced_accuracy
+    return best_threshold, best_balanced_accuracy
 
-        if training:
-            loss.backward()
-            optimizer.step()
 
-        batch_size = anchors.size(0)
-        total_loss += loss.item() * batch_size
+def run_training_epoch(model, loader, device, optimizer, mining_strategy, margin):
+    model.train()
+    loss_total = 0.0
+    triplet_total = 0
+    correct_total = 0
+    for images, labels in loader:
+        images = images.to(device)
+        labels = labels.to(device)
+        optimizer.zero_grad(set_to_none=True)
+        embeddings = model(images)
+        triplets = mine_triplets(
+            embeddings,
+            labels,
+            margin=margin,
+            strategy=mining_strategy,
+        )
+        if triplets.numel() == 0:
+            continue
+        anchor, positive, negative = embeddings[triplets].unbind(dim=1)
+        loss = triplet_loss(anchor, positive, negative, margin=margin)
+        loss.backward()
+        optimizer.step()
+
         with torch.no_grad():
-            positive_distance = torch.linalg.vector_norm(
-                anchor_embeddings - positive_embeddings, dim=1
+            positive_distances = torch.linalg.vector_norm(anchor - positive, dim=1)
+            negative_distances = torch.linalg.vector_norm(anchor - negative, dim=1)
+            triplet_count = len(triplets)
+            loss_total += loss.item() * triplet_count
+            correct_total += int(
+                (negative_distances > positive_distances).sum().item()
             )
-            negative_distance = torch.linalg.vector_norm(
-                anchor_embeddings - negative_embeddings, dim=1
-            )
-            correct_triplets += int(
-                (negative_distance > positive_distance + TRIPLET_MARGIN)
-                .sum()
-                .item()
-            )
-        total_triplets += batch_size
+            triplet_total += triplet_count
 
-    return total_loss / total_triplets, correct_triplets / total_triplets
+    if not triplet_total:
+        raise RuntimeError(
+            f"No {mining_strategy} triplets were mined during the training epoch."
+        )
+    return loss_total / triplet_total, correct_total / triplet_total, triplet_total
 
 
-def get_pair_distances(model, loader, device):
+def evaluate_pairs(model, loader, device):
     model.eval()
     distances = []
     labels = []
-
-    with torch.no_grad():
+    with torch.inference_mode():
         for first_images, second_images, same_person in loader:
             first_embeddings = model(first_images.to(device))
             second_embeddings = model(second_images.to(device))
-            pair_distances = torch.linalg.vector_norm(
-                first_embeddings - second_embeddings, dim=1
-            )
-            distances.extend(pair_distances.cpu().tolist())
+            distances.extend(torch.linalg.vector_norm(
+                first_embeddings - second_embeddings,
+                dim=1,
+            ).cpu().tolist())
             labels.extend(same_person.tolist())
-
     return distances, labels
 
 
-def select_threshold(distances, labels):
-    if not distances:
-        raise ValueError("Cannot select a threshold without validation pairs.")
+def save_loss_plot(training_losses, validation_aucs, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    figure, loss_axis = plt.subplots(figsize=(8, 5))
+    epochs = range(1, len(training_losses) + 1)
+    loss_axis.plot(epochs, training_losses, marker="o", label="Training triplet loss")
+    loss_axis.set_xlabel("Epoch")
+    loss_axis.set_ylabel("Triplet loss")
+    loss_axis.set_title("Training Loss and Validation ROC-AUC")
+    auc_axis = loss_axis.twinx()
+    auc_axis.plot(
+        epochs,
+        validation_aucs,
+        color="tab:orange",
+        marker="s",
+        label="Validation ROC-AUC",
+    )
+    auc_axis.set_ylabel("Validation ROC-AUC")
+    handles, labels = loss_axis.get_legend_handles_labels()
+    auc_handles, auc_labels = auc_axis.get_legend_handles_labels()
+    loss_axis.legend(handles + auc_handles, labels + auc_labels, loc="best")
+    figure.tight_layout()
+    figure.savefig(path, dpi=160)
+    plt.close(figure)
 
-    best_threshold = None
-    best_accuracy = -1.0
-    for threshold in sorted(set(distances)):
-        correct = sum(
-            (distance <= threshold) == bool(label)
-            for distance, label in zip(distances, labels)
-        )
-        accuracy = correct / len(labels)
-        if accuracy > best_accuracy:
-            best_threshold = threshold
-            best_accuracy = accuracy
 
-    return best_threshold, best_accuracy
+def build_argument_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--epochs", type=int, default=DEFAULT_EPOCHS)
+    parser.add_argument(
+        "--steps-per-epoch",
+        type=int,
+        default=DEFAULT_STEPS_PER_EPOCH,
+        help="Bound each epoch's random identity batches; use 0 for a full pass.",
+    )
+    parser.add_argument(
+        "--mining-strategy",
+        choices=MINING_STRATEGIES,
+        default="semi-hard",
+    )
+    parser.add_argument("--seed", type=int, default=SPLIT_SEED)
+    return parser
 
 
-def main():
-    random.seed(SPLIT_SEED)
-    torch.manual_seed(SPLIT_SEED)
+def main(argv=None):
+    args = build_argument_parser().parse_args(argv)
+    if args.epochs < 1 or args.steps_per_epoch < 0:
+        raise ValueError("Epochs must be positive and steps-per-epoch non-negative.")
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cpu":
-        torch.set_num_threads(4)
-    print("Training device:", device)
+        torch.set_num_threads(min(4, torch.get_num_threads()))
+    print(f"Training device: {device}")
 
-    transform = Compose([
-        Resize((IMAGE_SIZE, IMAGE_SIZE)),
-        ToTensor(),
-    ])
+    people_train, people_validation, people_test = prepare_identity_splits(
+        validation_fraction=VALIDATION_FRACTION,
+        seed=args.seed,
+    )
+    train_ids = set(people_train["name"])
+    validation_ids = set(people_validation["name"])
+    test_ids = set(people_test["name"])
+    if train_ids & validation_ids or train_ids & test_ids or validation_ids & test_ids:
+        raise ValueError("Train, validation, and test identities must be disjoint.")
+    print(
+        "Identity counts - "
+        f"train: {len(train_ids)}, validation: {len(validation_ids)}, "
+        f"independent test: {len(test_ids)}"
+    )
 
-    people_pool = pd.read_csv(DATASET_DIR / "peopleDevTrain.csv")
-    shuffled_people = people_pool.sample(
-        frac=1,
-        random_state=SPLIT_SEED,
-    ).reset_index(drop=True)
-    validation_size = max(1, int(len(shuffled_people) * VALIDATION_FRACTION))
-    validation_people = shuffled_people.iloc[:validation_size].copy()
-    train_people = shuffled_people.iloc[validation_size:].copy()
-    test_people = pd.read_csv(DATASET_DIR / "peopleDevTest.csv")
-
-    train_ids = set(train_people["name"])
-    validation_ids = set(validation_people["name"])
-    test_ids = set(test_people["name"])
-    if (
-        train_ids & validation_ids
-        or train_ids & test_ids
-        or validation_ids & test_ids
-    ):
-        raise ValueError("Training, validation, and test identities must be disjoint.")
-    print("Training identities:", len(train_ids))
-    print("Validation identities:", len(validation_ids))
-    print("Test identities:", len(test_ids))
-
-    train_dataset = SplitTripletDataset(train_people, transform)
-    validation_dataset = SplitTripletDataset(
-        validation_people,
-        transform,
-        fixed_triplets=True,
+    train_dataset = LFWImageDataset(
+        people_train,
+        IMAGE_DIR,
+        image_transform(IMAGE_SIZE, training=True),
+    )
+    validation_pairs = create_identity_verification_pairs(
+        people_validation,
+        IMAGE_DIR,
+    )
+    validation_dataset = VerificationPairDataset(
+        validation_pairs,
+        image_transform(IMAGE_SIZE),
+    )
+    steps = args.steps_per_epoch or None
+    batch_sampler = IdentityBatchSampler(
+        train_dataset,
+        identities_per_batch=DEFAULT_BATCH_IDENTITIES,
+        images_per_identity=DEFAULT_IMAGES_PER_IDENTITY,
+        batches_per_epoch=steps,
+        seed=args.seed,
     )
     train_loader = DataLoader(
         train_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=True,
+        batch_sampler=batch_sampler,
         num_workers=0,
     )
     validation_loader = DataLoader(
         validation_dataset,
-        batch_size=BATCH_SIZE,
+        batch_size=64,
         shuffle=False,
         num_workers=0,
     )
-    print("Training triplet anchors:", len(train_dataset))
-    print("Validation triplet anchors:", len(validation_dataset))
+    print(
+        f"Training images: {len(train_dataset)}; "
+        f"validation pairs: {len(validation_dataset)}; "
+        f"batches per epoch: {len(batch_sampler)}"
+    )
 
     model = EmbeddingNetwork(embedding_dim=EMBEDDING_DIM).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
     training_losses = []
-    validation_losses = []
+    training_accuracies = []
+    validation_aucs = []
+    best_auc = float("-inf")
+    best_epoch = 0
+    best_threshold = None
+    best_balanced_accuracy = 0.0
+    best_state = None
 
-    for epoch in range(1, EPOCHS + 1):
-        training_loss, training_accuracy = run_triplet_epoch(
-            model, train_loader, device, optimizer
+    for epoch in range(args.epochs):
+        batch_sampler.set_epoch(epoch)
+        train_loss, train_accuracy, mined_count = run_training_epoch(
+            model,
+            train_loader,
+            device,
+            optimizer,
+            args.mining_strategy,
+            TRIPLET_MARGIN,
         )
-        validation_loss, validation_accuracy = run_triplet_epoch(
-            model, validation_loader, device
-        )
-        training_losses.append(training_loss)
-        validation_losses.append(validation_loss)
+        distances, labels = evaluate_pairs(model, validation_loader, device)
+        threshold, balanced_accuracy = select_threshold(distances, labels)
+        validation_auc = roc_auc_score(labels, [-distance for distance in distances])
+        training_losses.append(train_loss)
+        training_accuracies.append(train_accuracy)
+        validation_aucs.append(validation_auc)
+
+        if validation_auc > best_auc:
+            best_auc = validation_auc
+            best_epoch = epoch + 1
+            best_threshold = threshold
+            best_balanced_accuracy = balanced_accuracy
+            best_state = copy.deepcopy({
+                key: value.detach().cpu()
+                for key, value in model.state_dict().items()
+            })
         print(
-            f"Epoch {epoch}/{EPOCHS} - "
-            f"train loss: {training_loss:.4f}, "
-            f"validation loss: {validation_loss:.4f}, "
-            f"validation triplet accuracy: {validation_accuracy:.3f}"
+            f"Epoch {epoch + 1}/{args.epochs}: "
+            f"loss={train_loss:.4f}, triplet_accuracy={train_accuracy:.3f}, "
+            f"mined={mined_count}, validation_auc={validation_auc:.4f}, "
+            f"validation_balanced_accuracy={balanced_accuracy:.4f}"
         )
 
-    validation_pairs = create_validation_pairs(validation_people)
-    verification_dataset = VerificationPairDataset(validation_pairs, transform)
-    verification_loader = DataLoader(
-        verification_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        num_workers=0,
-    )
-    print("Validation threshold-calibration pairs:", len(verification_dataset))
-    pair_distances, pair_labels = get_pair_distances(
-        model, verification_loader, device
-    )
-    threshold, pair_accuracy = select_threshold(pair_distances, pair_labels)
+    if best_state is None or best_threshold is None:
+        raise RuntimeError("Training completed without a valid best model.")
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    weights_path = MODELS_DIR / "identix_lfw_independent.pth"
-    config_path = MODELS_DIR / "identix_lfw_independent_config.json"
-    loss_plot_path = RESULTS_DIR / "training_validation_loss.png"
-
-    torch.save(model.state_dict(), weights_path)
+    PLOTS_DIR.mkdir(parents=True, exist_ok=True)
+    weights_path = MODELS_DIR / "best_model.pth"
+    config_path = MODELS_DIR / "config.json"
+    temporary_weights = weights_path.with_suffix(".tmp")
+    torch.save(best_state, temporary_weights)
+    temporary_weights.replace(weights_path)
 
     config = {
         "architecture": "EmbeddingNetwork",
@@ -321,43 +307,46 @@ def main():
         "pixel_range": [0.0, 1.0],
         "embedding_normalization": "L2",
         "distance_metric": "euclidean",
-        "recognition_threshold": threshold,
-        "same_person_if_distance_at_most": threshold,
-        "validation_pair_accuracy": pair_accuracy,
-        "training_split": "peopleDevTrain.csv identities excluding validation holdout",
-        "validation_split": "10% identity holdout from peopleDevTrain.csv",
-        "test_split": "peopleDevTest.csv and DevTest verification pairs",
+        "recognition_threshold": best_threshold,
+        "same_person_if_distance_at_most": best_threshold,
+        "threshold_selection": "maximum validation balanced accuracy",
+        "validation_pair_balanced_accuracy": best_balanced_accuracy,
+        "best_validation_roc_auc": best_auc,
+        "best_epoch": best_epoch,
+        "training_split": "peopleTrain.csv, identity-wise holdout of peopleDevTrain.csv",
+        "validation_split": "peopleValidation.csv, identity-wise holdout of peopleDevTrain.csv",
+        "test_split": "peopleDevTest.csv and official DevTest verification pairs",
         "validation_fraction": VALIDATION_FRACTION,
-        "split_random_state": SPLIT_SEED,
-        "epochs": EPOCHS,
-        "batch_size": BATCH_SIZE,
+        "split_random_state": args.seed,
+        "epochs": args.epochs,
+        "batch_size": DEFAULT_BATCH_IDENTITIES * DEFAULT_IMAGES_PER_IDENTITY,
+        "mining_strategy": args.mining_strategy,
+        "optimizer": "Adam",
+        "learning_rate": LEARNING_RATE,
+        "training_losses": training_losses,
+        "training_triplet_accuracies": training_accuracies,
+        "validation_roc_aucs": validation_aucs,
     }
     with config_path.open("w", encoding="utf-8") as file:
         json.dump(config, file, indent=2)
+    save_loss_plot(
+        training_losses,
+        validation_aucs,
+        PLOTS_DIR / "training_loss.png",
+    )
 
-    plt.figure()
-    plt.plot(range(1, EPOCHS + 1), training_losses, label="Training loss")
-    plt.plot(range(1, EPOCHS + 1), validation_losses, label="Validation loss")
-    plt.xlabel("Epoch")
-    plt.ylabel("Triplet loss")
-    plt.title("Training and Validation Loss")
-    plt.legend()
-    plt.tight_layout()
-    plt.savefig(loss_plot_path)
-    plt.close()
-
-    loaded_model = EmbeddingNetwork(embedding_dim=EMBEDDING_DIM).to(device)
-    loaded_model.load_state_dict(
+    reloaded = EmbeddingNetwork(embedding_dim=EMBEDDING_DIM).to(device)
+    reloaded.load_state_dict(
         torch.load(weights_path, map_location=device, weights_only=True)
     )
-    loaded_model.eval()
-
-    print("Validation pair accuracy:", round(pair_accuracy, 4))
-    print("Selected recognition threshold:", round(threshold, 4))
-    print("Weights saved:", weights_path)
-    print("Configuration saved:", config_path)
-    print("Loss plot saved:", loss_plot_path)
-    print("Saved weights reload check: passed")
+    reloaded.eval()
+    print(
+        f"Best epoch: {best_epoch}; validation ROC-AUC: {best_auc:.4f}; "
+        f"threshold: {best_threshold:.6f}"
+    )
+    print(f"Saved weights: {weights_path}")
+    print(f"Saved configuration: {config_path}")
+    print(f"Saved training plot: {PLOTS_DIR / 'training_loss.png'}")
 
 
 if __name__ == "__main__":

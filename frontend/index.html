@@ -11,7 +11,7 @@
 <body>
   <aside class="sidebar">
     <a class="brand" href="#dashboard" data-section="dashboard">
-      <span class="brand-mark"><img src="assets/identix-logo.png" alt="IDentix AI face scan logo"></span>
+      <span class="brand-mark"><img src="assets/logo.png" alt="IDentix AI face scan logo"></span>
       <span>IDentix <strong>AI</strong></span>
     </a>
     <nav class="side-nav">
@@ -163,18 +163,54 @@
       <div class="section-heading"><div><p class="eyebrow">Identity setup</p><h2>Face Enrollment</h2></div></div>
       <div class="workspace-grid">
         <article class="panel">
-          <h3><i class="bi bi-person-plus"></i> Enroll a person</h3>
+          <h3><i class="bi bi-person-plus"></i> New Identity Enrollment</h3>
           <label class="form-label" for="enrollName">Person name</label>
           <input id="enrollName" class="form-control" type="text" placeholder="Enter full name">
-          <label class="dropzone mt-3" for="enrollInput">
-            <input id="enrollInput" type="file" accept="image/*">
-            <i class="bi bi-person-square"></i><strong>Choose a face image</strong><span>Exactly one face should be visible</span>
-          </label>
-          <div class="enroll-preview d-none" id="enrollPreviewWrap"><img id="enrollPreview" alt="Enrollment preview"></div>
+          <div class="enrollment-tabs mt-3" role="tablist">
+            <button class="enrollment-tab active" type="button" data-enroll-method="upload"><i class="bi bi-images"></i> Upload Images</button>
+            <button class="enrollment-tab" type="button" data-enroll-method="camera"><i class="bi bi-camera-video"></i> Scan with Camera</button>
+          </div>
+
+          <div id="enrollUploadMethod" class="enrollment-method active">
+            <label class="dropzone mt-3" for="enrollInput">
+              <input id="enrollInput" type="file" accept="image/*" multiple>
+              <i class="bi bi-person-square"></i><strong>Choose multiple face images</strong><span>Front and angled views work best</span>
+            </label>
+            <div id="enrollPreviewGrid" class="enroll-preview-grid"></div>
+          </div>
+
+          <div id="enrollCameraMethod" class="enrollment-method">
+            <div class="angle-progress mt-3">
+              <div><strong id="angleProgressText">0/5 angles captured</strong><span id="angleProgressPercent">0%</span></div>
+              <div class="angle-progress-track"><div id="angleProgressFill" class="angle-progress-fill"></div></div>
+            </div>
+            <div class="enrollment-camera-wrap">
+              <video id="enrollmentVideo" autoplay muted playsinline></video>
+              <canvas id="enrollmentCaptureCanvas" class="d-none"></canvas>
+              <div id="enrollmentCameraPlaceholder" class="camera-placeholder"><i class="bi bi-camera-video"></i><p>Camera is stopped</p></div>
+            </div>
+            <div id="currentAngleInstruction" class="angle-instruction">
+              <span id="angleNumber">Angle 1 of 5</span>
+              <strong id="angleTitle">Front-facing</strong>
+              <p id="angleGuide">Look directly at the camera with a neutral expression.</p>
+            </div>
+            <div class="angle-controls">
+              <button id="startEnrollmentCamera" class="secondary-button" type="button"><i class="bi bi-camera-video"></i> Start Camera</button>
+              <button id="captureEnrollmentAngle" class="primary-button" type="button" disabled><i class="bi bi-camera"></i> Capture Face</button>
+              <button id="stopEnrollmentCamera" class="secondary-button" type="button" disabled><i class="bi bi-stop-circle"></i> Stop</button>
+            </div>
+            <div id="angleCaptureGrid" class="angle-capture-grid"></div>
+          </div>
+
           <button id="enrollButton" class="primary-button w-100 mt-3" disabled><i class="bi bi-person-check"></i> Enroll Identity</button>
         </article>
         <article class="panel">
           <h3><i class="bi bi-shield-check"></i> Enrollment guidance</h3>
+          <div class="alert alert-info py-2 mb-3" role="status" aria-live="polite">
+            <strong>Recognition threshold:</strong>
+            <span id="recognitionThresholdValue">Loading...</span>
+            <p class="small mb-0">Euclidean distance; matches at or below this value are recognized.</p>
+          </div>
           <div class="guidance-list">
             <div><span>1</span><p><strong>Use one clear face</strong> in the uploaded image.</p></div>
             <div><span>2</span><p><strong>Use good lighting</strong> and look toward the camera.</p></div>
