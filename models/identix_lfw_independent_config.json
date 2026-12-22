@@ -1,0 +1,26 @@
+{
+  "architecture": "EmbeddingNetwork",
+  "embedding_dim": 128,
+  "triplet_margin": 0.2,
+  "input_size": [
+    64,
+    64
+  ],
+  "color_mode": "RGB",
+  "pixel_range": [
+    0.0,
+    1.0
+  ],
+  "embedding_normalization": "L2",
+  "distance_metric": "euclidean",
+  "recognition_threshold": 0.20376113057136536,
+  "same_person_if_distance_at_most": 0.20376113057136536,
+  "validation_pair_accuracy": 0.5854700854700855,
+  "training_split": "peopleDevTrain.csv identities excluding validation holdout",
+  "validation_split": "10% identity holdout from peopleDevTrain.csv",
+  "test_split": "peopleDevTest.csv and DevTest verification pairs",
+  "validation_fraction": 0.1,
+  "split_random_state": 42,
+  "epochs": 5,
+  "batch_size": 32
+}

@@ -1,0 +1,23 @@
+{
+  "architecture": "EmbeddingNetwork",
+  "embedding_dim": 128,
+  "triplet_margin": 0.2,
+  "input_size": [
+    64,
+    64
+  ],
+  "color_mode": "RGB",
+  "pixel_range": [
+    0.0,
+    1.0
+  ],
+  "embedding_normalization": "L2",
+  "distance_metric": "euclidean",
+  "recognition_threshold": 0.32354333996772766,
+  "same_person_if_distance_at_most": 0.32354333996772766,
+  "validation_pair_accuracy": 0.622,
+  "training_split": "peopleDevTrain.csv",
+  "validation_split": "peopleDevTest.csv and DevTest verification pairs",
+  "epochs": 5,
+  "batch_size": 32
+}
