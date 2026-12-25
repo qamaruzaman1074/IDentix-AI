@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IDentix AI - Face Recognition Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="css/styles.css" rel="stylesheet">
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#dashboard" data-section="dashboard">
+      <span class="brand-mark"><i class="bi bi-person-bounding-box"></i></span>
+      <span>IDentix <strong>AI</strong></span>
+    </a>
+    <nav class="side-nav">
+      <button class="nav-link active" data-section="dashboard"><i class="bi bi-grid-1x2-fill"></i><span>Dashboard</span></button>
+      <button class="nav-link" data-section="image"><i class="bi bi-image-fill"></i><span>Image</span></button>
+      <button class="nav-link" data-section="webcam"><i class="bi bi-camera-video-fill"></i><span>Webcam</span></button>
+      <button class="nav-link" data-section="video"><i class="bi bi-film"></i><span>Video</span></button>
+      <button class="nav-link" data-section="enroll"><i class="bi bi-person-plus-fill"></i><span>Enrollment</span></button>
+      <button class="nav-link" data-section="gallery"><i class="bi bi-collection-fill"></i><span>Gallery</span></button>
+    </nav>
+    <div class="sidebar-status">
+      <span id="sidebarStatusDot" class="status-dot"></span>
+      <div><small>Backend</small><strong id="sidebarStatusText">Checking</strong></div>
+    </div>
+  </aside>
+
+  <main class="main-content">
+    <header class="topbar">
+      <button id="mobileMenu" class="icon-button d-lg-none" type="button"><i class="bi bi-list"></i></button>
+      <div>
+        <p class="eyebrow">IDentix AI</p>
+        <h1 id="pageTitle">Dashboard</h1>
+      </div>
+      <div class="top-status">
+        <span id="backendStatusDot" class="status-dot"></span>
+        <span id="backendStatusText">Connecting...</span>
+      </div>
+    </header>
+
+    <div id="globalAlert" class="alert d-none" role="alert"></div>
+
+    <section id="dashboard" class="app-section active">
+      <div class="hero-card">
+        <div>
+          <span class="hero-tag"><i class="bi bi-stars"></i> Custom Siamese Recognition</span>
+          <h2>Facial identity analysis,<br>made clear and accessible.</h2>
+          <p>Enroll identities, test images, monitor live webcam recognition, and evaluate uploaded videos from one workspace.</p>
+          <button class="primary-button" data-section="image">Start Recognition <i class="bi bi-arrow-right"></i></button>
+        </div>
+        <div class="hero-orbit" aria-hidden="true">
+          <div class="scan-line"></div>
+          <div class="face-outline"><i class="bi bi-person-fill"></i></div>
+        </div>
+      </div>
+
+      <div class="stat-grid">
+        <article class="stat-card">
+          <div class="stat-icon blue"><i class="bi bi-people-fill"></i></div>
+          <div><p>Enrolled identities</p><h3 id="identityCount">0</h3></div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-icon green"><i class="bi bi-images"></i></div>
+          <div><p>Stored embeddings</p><h3 id="embeddingCount">0</h3></div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-icon orange"><i class="bi bi-cpu-fill"></i></div>
+          <div><p>Recognition modes</p><h3>3</h3></div>
+        </article>
+      </div>
+
+      <div class="section-heading"><div><p class="eyebrow">Workspace</p><h2>Recognition tools</h2></div></div>
+      <div class="mode-grid">
+        <button class="mode-card" data-section="image"><span class="mode-icon"><i class="bi bi-image"></i></span><h3>Image Recognition</h3><p>Upload a photo and inspect detected faces.</p><i class="bi bi-arrow-up-right mode-arrow"></i></button>
+        <button class="mode-card" data-section="webcam"><span class="mode-icon"><i class="bi bi-camera-video"></i></span><h3>Live Webcam</h3><p>Stream frames to the recognition backend.</p><i class="bi bi-arrow-up-right mode-arrow"></i></button>
+        <button class="mode-card" data-section="video"><span class="mode-icon"><i class="bi bi-play-btn"></i></span><h3>Video Analysis</h3><p>Process an uploaded video frame by frame.</p><i class="bi bi-arrow-up-right mode-arrow"></i></button>
+      </div>
+    </section>
+
+    <section id="image" class="app-section">
+      <div class="section-heading"><div><p class="eyebrow">Recognition</p><h2>Image Recognition</h2></div></div>
+      <div class="workspace-grid">
+        <article class="panel">
+          <h3><i class="bi bi-cloud-arrow-up"></i> Upload image</h3>
+          <label class="dropzone" for="imageInput">
+            <input id="imageInput" type="file" accept="image/*">
+            <i class="bi bi-cloud-arrow-up-fill"></i>
+            <strong>Choose an image</strong><span>PNG or JPG</span>
+          </label>
+          <div class="preview-wrap d-none" id="imagePreviewWrap">
+            <canvas id="imageOverlay" aria-label="Detected face preview"></canvas>
+          </div>
+          <button id="recognizeImageButton" class="primary-button w-100 mt-3" disabled><i class="bi bi-search"></i> Recognize Image</button>
+        </article>
+        <article class="panel">
+          <h3><i class="bi bi-bar-chart-fill"></i> Recognition result</h3>
+          <div id="imageResults" class="empty-result"><i class="bi bi-person-badge"></i><p>Upload an image to begin.</p></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="webcam" class="app-section">
+      <div class="section-heading"><div><p class="eyebrow">Real-time</p><h2>Webcam Recognition</h2></div></div>
+      <div class="workspace-grid webcam-grid">
+        <article class="panel video-panel">
+          <div class="video-toolbar">
+            <div class="live-indicator"><span></span> Camera live</div>
+            <div class="video-metrics"><span>FPS <strong id="webcamFps">0</strong></span><span>Latency <strong id="webcamLatency">0 ms</strong></span></div>
+          </div>
+          <div class="camera-wrap">
+            <video id="webcamVideo" autoplay muted playsinline></video>
+            <canvas id="webcamOverlay"></canvas>
+            <div id="cameraPlaceholder" class="camera-placeholder"><i class="bi bi-camera-video"></i><p>Camera is stopped</p></div>
+          </div>
+          <canvas id="captureCanvas" class="d-none"></canvas>
+          <div class="control-row">
+            <button id="startCamera" class="primary-button"><i class="bi bi-camera-video"></i> Start Camera</button>
+            <button id="stopCamera" class="secondary-button" disabled><i class="bi bi-stop-circle"></i> Stop</button>
+            <label class="frame-skip">Frame skip
+              <select id="frameSkip" class="form-select form-select-sm">
+                <option value="0">Every frame</option>
+                <option value="1">Skip 1</option>
+                <option value="2" selected>Skip 2</option>
+              </select>
+            </label>
+          </div>
+        </article>
+        <article class="panel">
+          <h3><i class="bi bi-activity"></i> Live result</h3>
+          <div id="webcamResults" class="empty-result"><i class="bi bi-camera"></i><p>Start the camera to begin.</p></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="video" class="app-section">
+      <div class="section-heading"><div><p class="eyebrow">Analysis</p><h2>Video Recognition</h2></div></div>
+      <div class="workspace-grid">
+        <article class="panel">
+          <h3><i class="bi bi-film"></i> Upload video</h3>
+          <label class="dropzone" for="videoInput">
+            <input id="videoInput" type="file" accept="video/mp4,video/x-msvideo,video/quicktime,video/x-matroska,video/webm">
+            <i class="bi bi-upload"></i><strong>Choose a video</strong><span>MP4, AVI, MOV, MKV or WebM</span>
+          </label>
+          <video id="videoPreview" class="mt-3 d-none" controls></video>
+          <video id="processedVideoPreview" class="mt-3 d-none" controls></video>
+          <label class="frame-skip mt-3 d-flex align-items-center gap-2">Frame skip
+            <select id="videoFrameSkip" class="form-select form-select-sm"><option value="0">Every frame</option><option value="1">Skip 1</option><option value="2" selected>Skip 2</option></select>
+          </label>
+          <button id="processVideoButton" class="primary-button w-100 mt-3" disabled><i class="bi bi-play-circle"></i> Process Video</button>
+        </article>
+        <article class="panel">
+          <h3><i class="bi bi-speedometer2"></i> Video results</h3>
+          <div id="videoResults" class="empty-result"><i class="bi bi-camera-reels"></i><p>Upload a video to begin.</p></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="enroll" class="app-section">
+      <div class="section-heading"><div><p class="eyebrow">Identity setup</p><h2>Face Enrollment</h2></div></div>
+      <div class="workspace-grid">
+        <article class="panel">
+          <h3><i class="bi bi-person-plus"></i> Enroll a person</h3>
+          <label class="form-label" for="enrollName">Person name</label>
+          <input id="enrollName" class="form-control" type="text" placeholder="Enter full name">
+          <label class="dropzone mt-3" for="enrollInput">
+            <input id="enrollInput" type="file" accept="image/*">
+            <i class="bi bi-person-square"></i><strong>Choose a face image</strong><span>Exactly one face should be visible</span>
+          </label>
+          <div class="enroll-preview d-none" id="enrollPreviewWrap"><img id="enrollPreview" alt="Enrollment preview"></div>
+          <button id="enrollButton" class="primary-button w-100 mt-3" disabled><i class="bi bi-person-check"></i> Enroll Identity</button>
+        </article>
+        <article class="panel">
+          <h3><i class="bi bi-shield-check"></i> Enrollment guidance</h3>
+          <div class="guidance-list">
+            <div><span>1</span><p><strong>Use one clear face</strong> in the uploaded image.</p></div>
+            <div><span>2</span><p><strong>Use good lighting</strong> and look toward the camera.</p></div>
+            <div><span>3</span><p><strong>Add more images</strong> later from Gallery for better coverage.</p></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="gallery" class="app-section">
+      <div class="section-heading"><div><p class="eyebrow">Stored identities</p><h2>Face Gallery</h2></div><button id="refreshGallery" class="secondary-button"><i class="bi bi-arrow-clockwise"></i> Refresh</button></div>
+      <div id="galleryGrid" class="gallery-grid"></div>
+    </section>
+  </main>
+
+  <div id="toastContainer" class="toast-container position-fixed bottom-0 end-0 p-3"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
