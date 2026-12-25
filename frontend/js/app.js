@@ -336,6 +336,13 @@
         const processedName = data.processed_video.split(/[\\\\/]/).pop();
         const processedUrl = API_URL + "/processed-video/" + encodeURIComponent(processedName);
         const processedVideo = document.getElementById("processedVideoPreview");
+        const processedVideoError = document.getElementById("processedVideoError");
+        processedVideoError.classList.add("d-none");
+        processedVideo.onerror = function () {
+          processedVideoError.textContent =
+            "The browser could not play the processed video. A compatible H.264 or browser-safe encoder is required.";
+          processedVideoError.classList.remove("d-none");
+        };
         processedVideo.src = processedUrl;
         processedVideo.classList.remove("d-none");
         processedVideo.load();
