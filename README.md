@@ -1,6 +1,6 @@
-# IDentix AI Facial Recognition
+# Facial Recognition Project
 
-IDentix AI is a PyTorch face-embedding application trained with triplet loss on Labeled Faces in the Wild (LFW). It includes identity-wise training and validation, independent DevTest verification, a FastAPI image/video/webcam backend, and a browser UI for recognition and enrollment.
+Facial Recognition Project is a PyTorch face-embedding application trained with triplet loss on Labeled Faces in the Wild (LFW). It includes identity-wise training and validation, independent DevTest verification, a FastAPI image/video/webcam backend, and a browser UI for recognition and enrollment.
 
 ## Project layout
 
