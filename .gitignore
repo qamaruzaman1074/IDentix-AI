@@ -7,7 +7,7 @@ __pycache__/
 .ruff_cache/
 uploads/
 results/videos/
-
+data/lfw/splits/*.csv
 # Exclude dataset images
 data/lfw/lfw-deepfunneled/
 
